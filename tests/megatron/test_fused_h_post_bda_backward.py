@@ -14,6 +14,7 @@
 """Correctness tests for fused mHC H_post BDA backward."""
 
 import contextlib
+import importlib
 
 import pytest
 import torch
@@ -140,6 +141,65 @@ _ASCEND_ONLY = pytest.mark.skipif(
     flag_train.vendor_name != "ascend",
     reason="Exercises an Ascend-specific kernel path",
 )
+
+# Autotune sweeps dominate this file's runtime: each (C, N, dtype) key
+# benchmarks up to 48 configs per kernel for both the operator and the Megatron
+# reference, which pushed a cold run past 30 minutes. Since the sweep only
+# picks a launch configuration and the numerical checks are unchanged, both
+# sides are bounded to this representative subset. It spans every
+# BLOCK_C/BLOCK_S size and keeps BLOCK_C=256/512, num_warps=2 configs that the
+# NVIDIA REUSE_INPUT prune accepts.
+_AUTOTUNE_CONFIG_SUBSET = {
+    (64, 1, 4),
+    (128, 2, 8),
+    (256, 1, 2),
+    (256, 4, 4),
+    (256, 8, 8),
+    (512, 1, 2),
+}
+
+
+def _autotune_tuners():
+    tuners = []
+    module = importlib.import_module(
+        flag_train.megatron.fused_h_post_bda_backward.__module__
+    )
+    tuners += [
+        module._triton_hpb_bwd_g_x_orig_kernel.fn,
+        module._triton_hpb_bwd_g_hp_hr_kernel.fn,
+    ]
+    try:
+        reference = importlib.import_module("megatron.core.fusions.fused_mhc_kernels")
+        tuners += [
+            reference._triton_hpb_bwd_g_x_orig_kernel,
+            reference._triton_hpb_bwd_g_hp_hr_kernel,
+        ]
+    except Exception:
+        pass
+    return tuners
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _bounded_autotune_space():
+    tuners = _autotune_tuners()
+    original = [tuner.configs for tuner in tuners]
+    for tuner in tuners:
+        tuner.configs = [
+            config
+            for config in tuner.configs
+            if (
+                config.kwargs["BLOCK_C"],
+                config.kwargs["BLOCK_S"],
+                config.num_warps,
+            )
+            in _AUTOTUNE_CONFIG_SUBSET
+        ]
+        assert tuner.configs, "autotune subset matched no configs"
+    try:
+        yield
+    finally:
+        for tuner, configs in zip(tuners, original):
+            tuner.configs = configs
 
 
 def _assert_close(actual, expected, dtype, name):

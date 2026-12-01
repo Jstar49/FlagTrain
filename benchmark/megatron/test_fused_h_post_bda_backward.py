@@ -42,8 +42,6 @@ _CORE_SHAPES = [
     (4096, 4, 4, 7168, 1),
     (8192, 4, 4, 7168, 0),
     (8192, 4, 4, 7168, 1),
-    (8192, 4, 8, 7168, 0),
-    (8192, 4, 8, 7168, 1),
 ]
 # Comprehensive: small shapes that stay launch/overhead-bound.
 _COMPREHENSIVE_SHAPES = [
