@@ -72,6 +72,9 @@ jobs:
         shell: bash
         run: pip install pre-commit
 
+      - name: Check CI backend selection
+        run: python -m unittest discover -s tools/ci_checks
+
       - name: Run pre-commit
         shell: bash
         # KNOWN GAP: this step fails on the three local hooks in
