@@ -80,11 +80,25 @@ def _enflame_project():
     return torch.compile(_project, backend="topsgraph", fullgraph=True, dynamic=False)
 
 
+@torch.compile(fullgraph=True, dynamic=True)
+def _iluvatar_dynamic_project(input_logits, num_iterations, eps):
+    # A separate entry keeps automatic shape specializations out of this graph.
+    return _project(input_logits, num_iterations, eps)
+
+
 def _run_compiled(input_logits, num_iterations, eps):
     if input_logits.device.type == "npu":
         project = _ascend_project()
     elif flag_train.vendor_name == "enflame":
         project = _enflame_project()
+    elif (
+        flag_train.vendor_name == "iluvatar"
+        and input_logits.dtype == torch.float16
+        and 8 <= input_logits.shape[-1] <= 32
+        and 10 <= num_iterations <= 32
+        and input_logits.numel()
+    ):
+        project = _iluvatar_dynamic_project
     else:
         project = _compiled_project
     # Each workload may specialize both a no-grad and a grad-enabled graph.
