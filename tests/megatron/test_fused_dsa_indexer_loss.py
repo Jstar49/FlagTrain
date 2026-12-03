@@ -17,6 +17,7 @@
 
 import math
 from dataclasses import dataclass
+from inspect import signature
 from types import SimpleNamespace
 
 import pytest
@@ -173,9 +174,17 @@ class _SingleRank:
 
 _PROCESS_GROUPS = SimpleNamespace(tp=_SingleRank())
 
+# Megatron releases before the varlen API return indices for masked top-k
+# slots. Use the Torch reference for those versions to check the -1 padding
+# and loss semantics of the current operator.
+_HAS_NATIVE_REFERENCE = (
+    FusedDSAIndexerLoss is not None
+    and "varlen_starts" in signature(FusedDSAIndexerLoss.forward).parameters
+)
+
 
 def reference(*args):
-    if FusedDSAIndexerLoss is None:
+    if not _HAS_NATIVE_REFERENCE:
         return _torch_reference(*args)
     return FusedDSAIndexerLoss.apply(*args[:10], _PROCESS_GROUPS)
 
