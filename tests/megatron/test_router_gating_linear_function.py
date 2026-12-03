@@ -134,6 +134,7 @@ def _assert_fp32_reduction_close(actual, expected, reduction_size):
 
 
 @pytest.mark.router_gating_linear_function
+@pytest.mark.router_gating_linear_function_backward
 @pytest.mark.parametrize(
     "shape,num_experts",
     WORKLOADS,
@@ -190,6 +191,7 @@ def test_router_gating_linear_function(shape, num_experts, router_dtype, with_bi
 
 
 @pytest.mark.router_gating_linear_function
+@pytest.mark.router_gating_linear_function_backward
 def test_router_gating_linear_noncontiguous():
     def strided(tensor):
         return tensor.repeat_interleave(2, dim=-1)[..., ::2]
@@ -216,6 +218,7 @@ def test_router_gating_linear_noncontiguous():
 
 
 @pytest.mark.router_gating_linear_function
+@pytest.mark.router_gating_linear_function_backward
 def test_router_gating_linear_empty_reduction_with_bias():
     device = flag_train.device
     inp = torch.empty((2, 0), device=device, dtype=torch.bfloat16, requires_grad=True)

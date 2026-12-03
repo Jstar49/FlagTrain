@@ -32,7 +32,9 @@ class L2NormalizationBenchmark(GenericBenchmark):
 
 def _cases(shape, dtype):
     yield BenchmarkCasePlan(
-        shape={"x": list(shape)}, params={"eps": EPS}, builder_args=(shape,)
+        shape={"x": list(shape)},
+        params={"eps": EPS, "stage": "forward"},
+        builder_args=(shape,),
     )
 
 

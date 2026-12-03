@@ -64,14 +64,24 @@ def _build_inputs(plan, dtype, device):
     return make_inputs(shape, dtype, device, with_bias, num_experts)
 
 
-@pytest.mark.router_gating_linear_function
-def test_router_gating_linear_function_perf():
+def _run_benchmark(*, is_backward):
     bench = RouterGatingLinearBenchmark(
         op_name=OP_NAME,
         torch_op=reference,
         dtypes=list(DTYPES),
+        is_backward=is_backward,
         case_fn=_cases,
         build_inputs_fn=_build_inputs,
     )
     bench.set_train(flag_train.megatron.router_gating_linear_function)
     bench.run()
+
+
+@pytest.mark.router_gating_linear_function
+def test_router_gating_linear_function_perf():
+    _run_benchmark(is_backward=False)
+
+
+@pytest.mark.router_gating_linear_function_backward
+def test_router_gating_linear_function_backward_perf():
+    _run_benchmark(is_backward=True)

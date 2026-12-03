@@ -287,6 +287,7 @@ def test_fused_mla_rope_inplace_review_regressions(case):
 
 
 @pytest.mark.fused_mla_rope_inplace
+@pytest.mark.fused_mla_rope_inplace_backward
 @pytest.mark.parametrize("remove_interleaving", [False, True])
 def test_mla_backward(remove_interleaving):
     args = list(_review_inputs("dense-rotation", flag_train.device))
@@ -298,3 +299,26 @@ def test_mla_backward(remove_interleaving):
     expected = torch.zeros_like(x)
     expected[..., 1] = -1
     assert_equal(grad, expected)
+
+
+@pytest.mark.fused_mla_rope_inplace
+@pytest.mark.fused_mla_rope_inplace_backward
+@pytest.mark.parametrize(
+    "case",
+    [case for case in CASES if not case.correctness_only],
+    ids=lambda case: case.id,
+)
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_fused_mla_rope_inplace_backward(case, dtype):
+    t, *rope_args = make_inputs(case, dtype, flag_train.device)
+    t.requires_grad_()
+    t_ref = t.detach().float().requires_grad_()
+
+    actual = _candidate(_torch_reference)(t.clone(), *rope_args)
+    expected = _torch_reference(t_ref.clone(), *rope_args)
+    generator = torch.Generator().manual_seed(4234322)
+    grad_output = torch.randn(t.shape, generator=generator, dtype=torch.float32).to(t)
+    (actual_grad,) = torch.autograd.grad(actual, t, grad_output.clone())
+    # Accumulate in FP32 and round the final gradient once, like the kernel.
+    (expected_grad,) = torch.autograd.grad(expected, t_ref, grad_output.float())
+    _compare((actual_grad,), (expected_grad.to(dtype),))

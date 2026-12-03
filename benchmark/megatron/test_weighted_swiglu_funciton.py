@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""Time the default weighted SwiGLU forward call."""
+"""Time the default weighted SwiGLU forward and backward calls."""
 
 import pytest
 
@@ -49,14 +49,24 @@ def _build_inputs(plan, dtype, device):
     return make_inputs(plan.builder_args[0], dtype, device)
 
 
-@pytest.mark.weighted_swiglu_funciton
-def test_weighted_swiglu_funciton_perf():
+def _run_benchmark(*, is_backward):
     bench = WeightedSwiGLUBenchmark(
         op_name=OP_NAME,
         torch_op=reference,
         dtypes=list(DTYPES),
+        is_backward=is_backward,
         case_fn=_cases,
         build_inputs_fn=_build_inputs,
     )
     bench.set_train(flag_train.megatron.weighted_swiglu_funciton)
     bench.run()
+
+
+@pytest.mark.weighted_swiglu_funciton
+def test_weighted_swiglu_funciton_perf():
+    _run_benchmark(is_backward=False)
+
+
+@pytest.mark.weighted_swiglu_funciton_backward
+def test_weighted_swiglu_funciton_backward_perf():
+    _run_benchmark(is_backward=True)

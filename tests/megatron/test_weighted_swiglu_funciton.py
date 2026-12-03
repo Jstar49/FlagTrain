@@ -76,6 +76,7 @@ def reference(y, weights):
 
 
 @pytest.mark.weighted_swiglu_funciton
+@pytest.mark.weighted_swiglu_funciton_backward
 @pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_weighted_swiglu_funciton(shape, dtype):

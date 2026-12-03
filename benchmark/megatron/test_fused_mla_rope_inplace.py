@@ -13,11 +13,12 @@
 # limitations under the License.
 
 
-"""Time fused_mla_rope_inplace using the same workload and reference as correctness."""
+"""Time the in-place MLA RoPE forward and its input gradient."""
 
 import math
 import statistics
 import time
+from functools import partial
 
 import pytest
 import torch
@@ -30,12 +31,18 @@ from tests.megatron.test_fused_mla_rope_inplace import (
     CASES,
     DTYPES,
     OP_NAME,
+    _torch_reference,
     make_inputs,
     reference,
 )
 
 
-class OperatorBenchmark(GenericBenchmark):
+class MLARoPEBenchmark(GenericBenchmark):
+    def set_shapes(self, shape_file=None):
+        self.shapes = [()]
+
+
+class OperatorBenchmark(MLARoPEBenchmark):
     def _prepare_profile_call(self, case):
         args, kwargs = self.unpack_to_args_kwargs(self.build_inputs(case))
         buffers = [args[0].clone() for _ in range(Config.profile_iterations)]
@@ -110,12 +117,6 @@ class OperatorBenchmark(GenericBenchmark):
         finally:
             t.copy_(original)
 
-    def set_more_shapes(self):
-        return []
-
-    def set_shapes(self, shape_file=None):
-        self.shapes = [()]
-
 
 def _shapes(case):
     n = case.rows
@@ -144,12 +145,12 @@ def _params(case):
     )
 
 
-def _plans(_shape, _dtype):
+def _plans(_shape, _dtype, *, stage="call"):
     for case in CASES:
         if not case.correctness_only:
             yield BenchmarkCasePlan(
                 shape=_shapes(case),
-                params={**_params(case), "variant": case.variant, "stage": "call"},
+                params={**_params(case), "variant": case.variant, "stage": stage},
                 builder_args=(case,),
             )
 
@@ -171,4 +172,29 @@ def test_fused_mla_rope_inplace_benchmark():
     )
     bench.op_name = OP_NAME
     bench.set_train(flag_train.megatron.fused_mla_rope_inplace)
+    bench.run()
+
+
+def _build_backward(plan, dtype, device):
+    t, *rope_args = _build(plan, dtype, device)
+    # Only t needs differentiation. RoPE tables and metadata are constants.
+    return t, {"rope_args": rope_args}
+
+
+def _apply_rope(op, t, rope_args):
+    # The forward writes in place; make a non-leaf copy before building its graph.
+    return op(t.clone(), *rope_args)
+
+
+@pytest.mark.fused_mla_rope_inplace_backward
+def test_fused_mla_rope_inplace_backward_benchmark():
+    bench = MLARoPEBenchmark(
+        op_name=OP_NAME,
+        torch_op=partial(_apply_rope, _torch_reference),
+        dtypes=list(DTYPES),
+        is_backward=True,
+        case_fn=partial(_plans, stage="backward"),
+        build_inputs_fn=_build_backward,
+    )
+    bench.set_train(partial(_apply_rope, flag_train.megatron.fused_mla_rope_inplace))
     bench.run()
