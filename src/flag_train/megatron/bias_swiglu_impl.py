@@ -270,13 +270,18 @@ def _flatten_input(x):
             f"bias_swiglu input's last dimension must be even, got {hidden}"
         )
     # Megatron uses view(), not reshape(): a layout it cannot express is an
-    # error there too. The copy that follows is a layout operation, not a
-    # compute fallback.
-    flat = x.view(-1, hidden)
-    # Some vendor PyTorch builds (MetaX mcPyTorch) replace a view() that cannot
-    # express the target shape with contiguous().view() instead of raising, so
-    # the upstream error would never surface. A real view shares storage; a
-    # replaced one has a freshly allocated buffer, which the pointer reveals.
+    # error there too. ``torch.ops.aten.view`` is used rather than ``x.view``
+    # because Megatron-LM-FL patches ``torch.Tensor.view`` on NPU to copy a
+    # non-contiguous tensor first (``plugin/platform/platform_npu.py``); the
+    # aten op keeps upstream's accept/reject set on every backend, independent
+    # of whether another test or module has imported Megatron-LM-FL. The copy
+    # that follows is a layout operation, not a compute fallback.
+    flat = torch.ops.aten.view(x, (-1, hidden))
+    # Some vendor PyTorch builds (MetaX mcPyTorch) replace the aten view that
+    # cannot express the target shape with contiguous().view() instead of
+    # raising, so the upstream error would never surface. A real view shares
+    # storage; a replaced one has a freshly allocated buffer, which the pointer
+    # reveals.
     if x.numel() != 0 and flat.data_ptr() != x.data_ptr():
         raise RuntimeError(
             "bias_swiglu input cannot be viewed as "
