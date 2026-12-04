@@ -196,14 +196,23 @@ class LocoQrBenchmark(base.GenericBenchmark):
 
 
 @pytest.mark.loco_quantized_reduction
-@pytest.mark.parametrize("symmetric", SYMMETRIC)
-@pytest.mark.parametrize("num_bits", BITS)
-def test_loco_quantized_reduction_perf(num_bits, symmetric):
+def test_loco_quantized_reduction_perf():
+    """Benchmark every (num_bits, symmetric) variant in one harness run.
+
+    All four variants share ``torch.int8``, so the summary keys them by
+    dtype.  Yielding every variant from ``input_fn`` keeps them in one
+    result and lets the framework record all 64 shape rows, instead of the
+    last parametrised case overwriting the earlier ones.
+    """
     print(f"\nBaseline: {_BASELINE}")
 
     def input_fn(shape, dtype, device):
         out_groups, bpg, num_tensors = shape
-        yield _make_inputs(out_groups, bpg, num_tensors, num_bits, symmetric, device)
+        for num_bits in BITS:
+            for symmetric in SYMMETRIC:
+                yield _make_inputs(
+                    out_groups, bpg, num_tensors, num_bits, symmetric, device
+                )
 
     bench = LocoQrBenchmark(
         op_name="loco_quantized_reduction",
