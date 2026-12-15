@@ -59,6 +59,9 @@ def _torch_reference(inp, m_splits, weights, biases=None):
         inp, weights = _tf32_rne(inp), _tf32_rne(weights)
     if isinstance(m_splits, torch.Tensor):
         m_splits = m_splits.tolist()
+    if flag_train.vendor_name == "mthreads" and biases is not None:
+        # MUSA linear reads each bias vector with unit stride.
+        biases = biases.contiguous()
     chunks = inp.split(m_splits)
     linear = _ppu_linear if _is_ppu(inp) else F.linear
     return torch.cat(
