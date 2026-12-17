@@ -134,7 +134,13 @@ def _load_baseline():
     return op, f"megatron native_h_aggregate ({source}, @torch.compile)"
 
 
-torch_op, _BASELINE = _load_baseline()
+if flag_train.vendor_name == "ascend":
+    # The upstream autotune starts at BLOCK_C=64, BLOCK_S=1: 8192 * 64 =
+    # 524288 blocks at (256, 32, 2, 4096), past Ascend's 65535 coreDim limit.
+    torch_op = None
+    _BASELINE = "none (Megatron Triton baseline is not Ascend-safe; --base-data only)"
+else:
+    torch_op, _BASELINE = _load_baseline()
 
 
 class FusedHAggregateForwardBenchmark(base.GenericBenchmark):
