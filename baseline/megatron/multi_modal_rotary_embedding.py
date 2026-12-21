@@ -52,7 +52,6 @@ def _forward(rotary, position_ids, sections):
 
 
 def native():
-    _upstream()
     return _forward
 
 

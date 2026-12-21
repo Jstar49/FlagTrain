@@ -54,7 +54,6 @@ def _backward(result, output, mtp_loss, grad_output, scale):
 
 
 def native():
-    _upstream()
     return _backward
 
 

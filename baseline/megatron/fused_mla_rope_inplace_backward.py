@@ -59,7 +59,6 @@ def _upstream():
 
 
 def native():
-    _upstream()
     return _backward
 
 

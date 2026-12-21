@@ -56,7 +56,6 @@ def _forward(inp, weight, bias, router_dtype):
 
 
 def native():
-    _upstream()
     return _forward
 
 

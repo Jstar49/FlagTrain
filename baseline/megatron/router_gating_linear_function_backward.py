@@ -57,7 +57,6 @@ def _backward(ctx, grad_output):
 
 
 def native():
-    _upstream()
     return _backward
 
 
