@@ -110,7 +110,6 @@ def config(binding, dtype):
         inputs["cu_seqlens_q"] = _tensor([3], torch.int32)
     return {
         "inputs": inputs,
-        "stage": "backward",
         "nope_dim": 8,
         "emb_dim": h,
         "remove_interleaving": packed,

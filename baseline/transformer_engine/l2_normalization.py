@@ -77,5 +77,4 @@ def config(binding, dtype):
             "x": {"shape": list(shape), "dtype": str(dtype)},
             "eps": {"scalar": _EPS},
         },
-        "stage": "forward",
     }

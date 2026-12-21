@@ -88,5 +88,4 @@ def config(binding, dtype):
             "loss_scale": {"shape": [], "dtype": str(torch.float32)},
         },
         "loss_scale": binding["loss_scale"],
-        "stage": "backward",
     }

@@ -88,5 +88,4 @@ def config(binding, dtype):
             "rsqrt_norm": {"shape": [*shape[:-1], 1], "dtype": str(torch.float32)},
             "eps": {"scalar": _EPS},
         },
-        "stage": "backward",
     }

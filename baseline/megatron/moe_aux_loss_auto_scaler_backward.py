@@ -90,4 +90,4 @@ def config(binding, dtype):
         "aux_loss": _tensor([], dtype),
         "loss_scale": _tensor([], torch.float32),
     }
-    return {"inputs": inputs, "loss_scale": _loss_scale(binding), "stage": "backward"}
+    return {"inputs": inputs, "loss_scale": _loss_scale(binding)}

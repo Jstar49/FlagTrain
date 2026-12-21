@@ -73,7 +73,6 @@ def key_shape(binding):
 def config(binding, dtype):
     shape = binding["shape"]
     return {
-        "stage": "backward",
         "inputs": {
             "y": {"shape": list(shape), "dtype": str(dtype)},
             "weights": {"shape": [*shape[:-1], 1], "dtype": str(torch.float32)},

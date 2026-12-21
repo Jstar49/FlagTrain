@@ -116,4 +116,4 @@ def config(binding, dtype):
     }
     if binding["with_bias"]:
         inputs["bias"] = {"shape": [num_experts], "dtype": str(_BIAS_DTYPE)}
-    return {"inputs": inputs, "router_dtype": str(dtype), "stage": "backward"}
+    return {"inputs": inputs, "router_dtype": str(dtype)}
