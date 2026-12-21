@@ -99,7 +99,8 @@ pip install deepspeed-kernels==0.0.1 nvidia-cutlass==3.8.0.0 \
     nvidia-resiliency-ext==0.6.0
 ```
 
-Sinkhorn 采集 Megatron 的编译前向，MTP loss scaler 采集 Megatron 的反向。
+Sinkhorn 分别采集 Megatron 的编译前向和反向。MTP 和 DSA indexer loss scaler 的前向仅透传输入，
+只采集反向基线。反向统一使用 `_backward` 后缀，构建计算图和预热均在计时前完成。
 mRoPE 使用 Megatron 非交错前向，weighted SwiGLU 使用 Megatron
 `WeightedSwiGLUFunction` 默认分支调用的 `weighted_swiglu`。
 Router 计入混合输入转为 router dtype 的开销，并使用 Megatron 的 TE GEMM。

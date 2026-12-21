@@ -13,13 +13,18 @@
 # limitations under the License.
 
 
-"""List and time backward of the explicit MTP loss scaler."""
+"""Time the MTP loss scaler autograd setup and backward separately."""
+
+from functools import partial
 
 import pytest
+import torch
 
 import flag_train
 from benchmark.base import GenericBenchmark
 from benchmark.cases import BenchmarkCasePlan
+from benchmark.conftest import Config
+from benchmark.consts import BenchMode
 from tests.megatron.test_mtp_loss_auto_scaler import (
     DTYPES,
     OP_NAME,
@@ -37,11 +42,11 @@ class MTPLossAutoScalerBenchmark(GenericBenchmark):
         return []
 
 
-def _cases(workload, dtype):
+def _cases(workload, dtype, *, stage):
     shape, scale = workload
     yield BenchmarkCasePlan(
         shape={"output": list(shape), "mtp_loss": [], "loss_scale": []},
-        params={"loss_scale": scale, "stage": "backward"},
+        params={"loss_scale": scale, "stage": stage},
         builder_args=(shape, scale),
     )
 
@@ -49,20 +54,30 @@ def _cases(workload, dtype):
 def _build_inputs(plan, dtype, device):
     shape, scale = plan.builder_args
     output, mtp_loss, scale = make_inputs(shape, dtype, device, scale)
-    return output, mtp_loss, {"loss_scale": scale}
+    return output.requires_grad_(), mtp_loss.requires_grad_(), {"loss_scale": scale}
 
 
-@pytest.mark.mtp_loss_auto_scaler
-def test_mtp_loss_auto_scaler_perf():
+def _run_benchmark(*, is_backward):
     bench = MTPLossAutoScalerBenchmark(
         op_name=OP_NAME,
         torch_op=reference,
         dtypes=list(DTYPES),
-        is_backward=True,
-        case_fn=_cases,
+        is_backward=is_backward,
+        case_fn=partial(_cases, stage="backward" if is_backward else "forward"),
         build_inputs_fn=_build_inputs,
     )
-    # Keep the callable's Definition name in case and timing records.
-    bench.op_name = OP_NAME
     bench.set_train(flag_train.megatron.mtp_loss_auto_scaler)
     bench.run()
+
+
+@pytest.mark.mtp_loss_auto_scaler
+def test_mtp_loss_auto_scaler_perf(monkeypatch):
+    # Forward only saves autograd state and aliases the input.
+    monkeypatch.setattr(Config, "mode", BenchMode.WRAPPER)
+    with torch.enable_grad():
+        _run_benchmark(is_backward=False)
+
+
+@pytest.mark.mtp_loss_auto_scaler_backward
+def test_mtp_loss_auto_scaler_backward_perf():
+    _run_benchmark(is_backward=True)

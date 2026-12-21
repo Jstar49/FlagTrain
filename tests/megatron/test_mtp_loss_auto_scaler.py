@@ -95,6 +95,7 @@ def _check_backward(graph, expected_scale):
 
 
 @pytest.mark.mtp_loss_auto_scaler
+@pytest.mark.mtp_loss_auto_scaler_backward
 @pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("scale", [1.0, LOSS_SCALE])
@@ -104,6 +105,7 @@ def test_mtp_loss_auto_scaler(shape, dtype, scale):
 
 
 @pytest.mark.mtp_loss_auto_scaler
+@pytest.mark.mtp_loss_auto_scaler_backward
 @pytest.mark.parametrize("shape,scale", SCALE_VARIANTS)
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_mtp_loss_auto_scaler_scale_variants(shape, scale, dtype):
@@ -112,6 +114,7 @@ def test_mtp_loss_auto_scaler_scale_variants(shape, scale, dtype):
 
 
 @pytest.mark.mtp_loss_auto_scaler
+@pytest.mark.mtp_loss_auto_scaler_backward
 @pytest.mark.parametrize("order", [(0, 1), (1, 0)], ids=["a-first", "b-first"])
 def test_mtp_loss_auto_scaler_live_graphs(order):
     for fn in (_candidate(), reference):
@@ -125,6 +128,7 @@ def test_mtp_loss_auto_scaler_live_graphs(order):
 
 
 @pytest.mark.mtp_loss_auto_scaler
+@pytest.mark.mtp_loss_auto_scaler_backward
 def test_mtp_loss_auto_scaler_scale_is_nondifferentiable():
     for fn in (_candidate(), reference):
         inputs = make_inputs(SHAPES[0], torch.float32, flag_train.device)

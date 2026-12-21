@@ -18,7 +18,7 @@ from functools import lru_cache
 
 import torch
 
-OP_NAME = "mtp_loss_auto_scaler"
+OP_NAME = "mtp_loss_auto_scaler_backward"
 DTYPES = (torch.float32, torch.float16, torch.bfloat16)
 IS_INPLACE = False
 

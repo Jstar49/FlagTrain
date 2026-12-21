@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""Time the forward projection under Megatron's compiled Torch Sinkhorn contract."""
+"""Time the forward and backward projections under Megatron's compiled Torch Sinkhorn contract."""
 
 import pytest
 
@@ -51,14 +51,24 @@ def _build_inputs(plan, dtype, device):
     return make_inputs(shape, dtype, device, num_iterations, eps)
 
 
-@pytest.mark.fused_sinkhorn
-def test_fused_sinkhorn_perf():
+def _run_benchmark(*, is_backward):
     bench = FusedSinkhornBenchmark(
         op_name=OP_NAME,
         torch_op=reference,
         dtypes=list(DTYPES),
+        is_backward=is_backward,
         case_fn=_cases,
         build_inputs_fn=_build_inputs,
     )
     bench.set_train(flag_train.megatron.fused_sinkhorn)
     bench.run()
+
+
+@pytest.mark.fused_sinkhorn
+def test_fused_sinkhorn_perf():
+    _run_benchmark(is_backward=False)
+
+
+@pytest.mark.fused_sinkhorn_backward
+def test_fused_sinkhorn_backward_perf():
+    _run_benchmark(is_backward=True)

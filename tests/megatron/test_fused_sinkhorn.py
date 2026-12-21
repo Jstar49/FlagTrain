@@ -130,6 +130,7 @@ def reference(input_logits, num_iterations, eps):
 
 
 @pytest.mark.fused_sinkhorn
+@pytest.mark.fused_sinkhorn_backward
 @pytest.mark.parametrize("shape,num_iterations,eps", CASES)
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_fused_sinkhorn(shape, num_iterations, eps, dtype):

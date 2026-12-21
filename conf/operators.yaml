@@ -92,7 +92,21 @@ ops:
   stages:
   - beta: '0.0.0'
 - id: dsa_indexer_loss_auto_scaler
-  description: Passes through the output and scales the DSA indexer loss gradient.
+  description: Passes through the output and attaches the DSA indexer loss to autograd.
+  for:
+  - DSAIndexerLossAutoScaler
+  labels:
+  - megatron
+  - attention
+  from:
+  - megatron
+  kind:
+  - Attention
+  source: megatron.core.transformer.experimental_attention_variant.dsa
+  stages:
+  - stable: '0.0.0'
+- id: dsa_indexer_loss_auto_scaler_backward
+  description: Passes through the output gradient and scales the DSA indexer loss gradient.
   for:
   - DSAIndexerLossAutoScaler
   labels:
@@ -359,7 +373,21 @@ ops:
   stages:
   - beta: '0.0.0'
 - id: fused_sinkhorn
-  description: Sinkhorn projection and its first-order input gradient.
+  description: Projects logits onto an approximately doubly stochastic matrix.
+  for:
+  - fused_sinkhorn
+  labels:
+  - megatron
+  - normalization
+  from:
+  - megatron
+  kind:
+  - Normalization
+  source: megatron.core.transformer.hyper_connection
+  stages:
+  - stable: '0.0.0'
+- id: fused_sinkhorn_backward
+  description: Computes the input gradient of the Sinkhorn projection.
   for:
   - fused_sinkhorn
   labels:
@@ -556,7 +584,21 @@ ops:
   stages:
   - stable: '0.0.0'
 - id: mtp_loss_auto_scaler
-  description: Scales the MTP loss gradient using an explicit scale buffer per autograd graph.
+  description: Passes through the output and attaches the MTP loss to autograd.
+  for:
+  - MTPLossAutoScaler
+  labels:
+  - megatron
+  - tensor
+  from:
+  - megatron
+  kind:
+  - Tensor
+  source: megatron.core.transformer.multi_token_prediction
+  stages:
+  - stable: '0.0.0'
+- id: mtp_loss_auto_scaler_backward
+  description: Passes through the output gradient and scales the MTP loss gradient.
   for:
   - MTPLossAutoScaler
   labels:

@@ -19,7 +19,7 @@ Upstream reference: Megatron-LM c71687a.
 
 import torch
 
-OP_NAME = "dsa_indexer_loss_auto_scaler"
+OP_NAME = "dsa_indexer_loss_auto_scaler_backward"
 DTYPES = (torch.float32, torch.bfloat16, torch.float16)
 IS_INPLACE = False
 

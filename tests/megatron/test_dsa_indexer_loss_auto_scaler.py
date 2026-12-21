@@ -209,6 +209,7 @@ def _compare(actual, expected):
 
 
 @pytest.mark.dsa_indexer_loss_auto_scaler
+@pytest.mark.dsa_indexer_loss_auto_scaler_backward
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_dsa_indexer_loss_auto_scaler(case, dtype):
@@ -222,6 +223,7 @@ def test_dsa_indexer_loss_auto_scaler(case, dtype):
 
 
 @pytest.mark.dsa_indexer_loss_auto_scaler
+@pytest.mark.dsa_indexer_loss_auto_scaler_backward
 @pytest.mark.parametrize("case", ("multi-block", "column-scale", "cpu-scale"))
 def test_dsa_indexer_loss_auto_scaler_review_regressions(case):
     _compare(
@@ -234,6 +236,7 @@ def test_dsa_indexer_loss_auto_scaler_review_regressions(case):
 
 
 @pytest.mark.dsa_indexer_loss_auto_scaler
+@pytest.mark.dsa_indexer_loss_auto_scaler_backward
 def test_dsa_retained_gradients():
     for fn in (reference, flag_train.megatron.dsa_indexer_loss_auto_scaler):
         x = torch.ones(2, device=flag_train.device, requires_grad=True)
@@ -276,6 +279,7 @@ def check_live_scales(order):
 
 
 @pytest.mark.dsa_indexer_loss_auto_scaler
+@pytest.mark.dsa_indexer_loss_auto_scaler_backward
 @pytest.mark.parametrize("order", [(0, 1), (1, 0)])
 def test_live_scales(order):
     check_live_scales(order)
