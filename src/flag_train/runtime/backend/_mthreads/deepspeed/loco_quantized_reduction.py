@@ -11,51 +11,6 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""MUSA specialization of ``loco_quantized_reduction``.
-
-The operator dequantizes ``num_tensors`` int4/int8 tensors, sums them per output
-group, and requantizes the result.  Each output group is an independent
-reduction over ``num_tensors * bytes_per_group`` input bytes plus one output
-group of ``bytes_per_group`` bytes, so the kernel is memory-bandwidth bound on
-MTT S5000.
-
-This copy keeps the generic arithmetic and launch contract, and changes the
-kernel for the MUSA backend:
-
-* **Vectorized streaming.**  The reference generic kernel loads through a
-  combined mask even when a group is aligned, and relies on scalar pointer
-  math.  On MUSA, masked and index-derived accesses lose 128-bit vectorization
-  (see the MUSA ops in FlagGems).  Here aligned groups take a mask-free path
-  whose offsets carry ``multiple_of``/``max_contiguous`` hints, while only
-  unaligned/tail blocks fall back to a masked load/store.  Group, tensor-slice
-  and output offsets are aligned to the constexpr tile whenever ``ALIGNED`` is
-  set, which the host verifies against the actual base pointers.
-* **Register-friendly tile and warp choices.**  The tile is chosen so every
-  thread holds at most 32 float32 accumulator values for 8-bit and 64 values
-  for the 16384-byte 4-bit tile, while the default launch keeps a 16-byte
-  (128-bit) vector per thread: 2 warps per KiB of tile, capped at 16 warps.
-  Small groups get an occupancy boost toward ~32 warps per SM (while keeping at
-  least 4 bytes per thread, so warp-level coalescing still fills full cache
-  lines).  Both 4-bit and 8-bit groups up to 16384 bytes stay single-pass;
-  larger groups use the multipass kernel.
-* **Multipass with the last chunk kept in registers.**  Pass one reduces every
-  chunk except the last into scalar running statistics (no chunk-sized
-  statistics vectors, which spilled registers on 4-bit asym).  The last chunk
-  is then accumulated once, reduced into the statistics, and requantized
-  directly from its live accumulators.  Pass two only recomputes the remaining
-  chunks in reverse order, so it reuses the most recent cache lines.  This cuts
-  multipass input traffic from 2x to (2 - 1/num_chunks)x and avoids
-  materialising the FP32 accumulator in global scratch.
-* **Static tensor unrolling.**  Common ``devices_per_node`` values
-  (1, 2, 4, 8, 16) unroll the per-tensor accumulation loop; other counts keep
-  the runtime loop.  The 4-bit nibble unpack uses two int32 shifts
-  (``b >> 4`` and ``(b << 28) >> 28``) instead of the longer mask/xor/subtract
-  sequence.
-
-The fused rounding uses the same ties-to-even magic constant as the reference
-implementation.  ``num_stages=1`` avoids the MUSA llc crash triggered by
-pipelined async copies (see ``_mthreads/deepspeed/mixed_moe_gemm.py``).
-"""
 
 import logging
 from enum import IntEnum
