@@ -31,25 +31,26 @@ kernel for the MUSA backend:
   and output offsets are aligned to the constexpr tile whenever ``ALIGNED`` is
   set, which the host verifies against the actual base pointers.
 * **Register-friendly tile and warp choices.**  The tile is chosen so every
-  thread holds at most 32 float32 accumulator values: 16 bytes/thread for
-  4-bit (two nibbles per byte) and 32 bytes/thread for 8-bit, i.e. one or two
-  128-bit loads per tensor slice.  The warp count is capped at 16, matching the
-  widest reduction launch used by the MUSA backend; 8-bit groups up to 16384
-  bytes stay single-pass, 4-bit groups up to 8192 bytes.  Larger groups use the
-  multipass kernel with an 8192-byte chunk.
-* **One cross-warp reduction in multipass.**  Instead of reducing each chunk to
-  a scalar maximum/minimum inside the loop (which runs a shared-memory
-  reduction per chunk per statistic), the multipass kernel keeps a per-element
-  running max/min vector and reduces once after the first loop.  The second
-  pass walks chunks in reverse order so the chunks read last in pass one are
-  consumed first while still resident in cache.  The input is re-read rather
-  than materialising the FP32 accumulator: at two bytes per 4-bit value or four
-  bytes per 8-bit value, a scratch buffer would move as much or more traffic
-  than re-reading the packed input for the common tensor counts.
+  thread holds at most 32 float32 accumulator values for 8-bit and 64 values
+  for the 16384-byte 4-bit tile, while the default launch keeps a 16-byte
+  (128-bit) vector per thread: 2 warps per KiB of tile, capped at 16 warps.
+  Small groups get an occupancy boost toward ~32 warps per SM (while keeping at
+  least 4 bytes per thread, so warp-level coalescing still fills full cache
+  lines).  Both 4-bit and 8-bit groups up to 16384 bytes stay single-pass;
+  larger groups use the multipass kernel.
+* **Multipass with the last chunk kept in registers.**  Pass one reduces every
+  chunk except the last into scalar running statistics (no chunk-sized
+  statistics vectors, which spilled registers on 4-bit asym).  The last chunk
+  is then accumulated once, reduced into the statistics, and requantized
+  directly from its live accumulators.  Pass two only recomputes the remaining
+  chunks in reverse order, so it reuses the most recent cache lines.  This cuts
+  multipass input traffic from 2x to (2 - 1/num_chunks)x and avoids
+  materialising the FP32 accumulator in global scratch.
 * **Static tensor unrolling.**  Common ``devices_per_node`` values
   (1, 2, 4, 8, 16) unroll the per-tensor accumulation loop; other counts keep
-  the runtime loop.  The 4-bit nibble unpack uses 32-bit arithmetic with an
-  explicit sign extension instead of relying on signed 16-bit shifts.
+  the runtime loop.  The 4-bit nibble unpack uses two int32 shifts
+  (``b >> 4`` and ``(b << 28) >> 28``) instead of the longer mask/xor/subtract
+  sequence.
 
 The fused rounding uses the same ties-to-even magic constant as the reference
 implementation.  ``num_stages=1`` avoids the MUSA llc crash triggered by
@@ -78,19 +79,26 @@ class QuantizationType(IntEnum):
 
 
 # Single-pass caps.  8-bit holds one float per input byte, so 16384 bytes with
-# 16 warps is still 32 accumulator registers per thread.  4-bit holds two
-# floats per byte and is capped at 8192 bytes for the same register budget.
-_BLOCK_CAP_I4 = 8192
+# 16 warps is 32 accumulator registers per thread.  4-bit holds two floats per
+# byte (64 registers/thread at 16384 bytes) and still stays single-pass so the
+# input is not re-read a second time for the 16384-byte shapes.
+_BLOCK_CAP_I4 = 16384
 _BLOCK_CAP_I8 = 16384
 _BLOCK_MIN = 64
-# Chunk size of the multipass kernel (also its `CHUNK` constexpr).
-_CHUNK = 8192
+# Chunk sizes of the multipass kernel (also passed as its `CHUNK` constexpr).
+# Both give 32 accumulator registers per thread at 16 warps.
+_CHUNK_I4 = 8192
+_CHUNK_I8 = 16384
 # MTT S5000 / MUSA: 16 warps is the widest launch shape used by the backend's
 # reduction and elementwise kernels; stay at or below it.
 _MAX_WARPS = 16
+# Target resident warps per SM used to size small-group launches.
+_WARPS_PER_SM_TARGET = 32
 # Only these tensor counts get a statically unrolled accumulation loop.
 _STATIC_NUM_TENSORS = (1, 2, 4, 8, 16)
 _NUM_STAGES = 1
+
+_SM_COUNT_CACHE = {}
 
 
 @triton.jit
@@ -141,15 +149,14 @@ def _accum_slice(
         hi = acc_hi + b8.to(tl.float32) * s
         return hi, hi
 
-    # Signed int4 nibbles packed high nibble first: sign-extend each nibble
-    # with (unsigned ^ 8) - 8.  Isolating the high nibble with & 15 after the
-    # shift on the sign-extended int8 byte keeps the math in int32 and avoids
-    # relying on signed 16-bit shift semantics.
+    # Signed int4 nibbles packed high nibble first.  The sign-extended int8
+    # byte divided by 16 (arithmetic >> 4) is the signed high nibble; shifting
+    # the low nibble to the sign bit and back sign-extends it in two ops.
     b = b8.to(tl.int32)
-    vh_i = (((b >> 4) & 15) ^ 8) - 8
-    vl_i = ((b & 15) ^ 8) - 8
-    hi = acc_hi + vh_i.to(tl.float32) * s
-    lo = acc_lo + vl_i.to(tl.float32) * s
+    vh = (b >> 4).to(tl.float32)
+    vl = ((b << 28) >> 28).to(tl.float32)
+    hi = acc_hi + vh * s
+    lo = acc_lo + vl * s
     return hi, lo
 
 
@@ -445,28 +452,29 @@ def _musa_dequant_reduce_multipass_kernel(
 
     if I64:
         gg = pid.to(tl.int64)
+        bpg = BYTES_PER_GROUP.to(tl.int64)
         epit = EPIT.to(tl.int64)
         gpit = GPIT.to(tl.int64)
     else:
         gg = pid
+        bpg = BYTES_PER_GROUP
         epit = EPIT
         gpit = GPIT
 
     if SYMMETRIC:
-        stat_vec = tl.zeros((CHUNK,), dtype=tl.float32)
+        stat = tl.zeros((1,), dtype=tl.float32)
     else:
-        max_vec = tl.full((CHUNK,), float("-inf"), dtype=tl.float32)
-        min_vec = tl.full((CHUNK,), float("inf"), dtype=tl.float32)
+        stat = tl.full((1,), float("-inf"), dtype=tl.float32)
+    mn = tl.full((1,), float("inf"), dtype=tl.float32)
 
-    # Pass 1: per-element running statistics across every chunk; one cross-warp
-    # reduction per statistic after the loop.
-    for c in range(num_chunks):
+    # Pass 1 over every chunk but the last.  Scalar running statistics keep the
+    # loop free of chunk-sized statistics vectors (which spilled registers).
+    for c in range(num_chunks - 1):
         if I64:
             off = c.to(tl.int64) * CHUNK + kc
-            in_byte = gg * BYTES_PER_GROUP.to(tl.int64) + off
         else:
             off = c * CHUNK + kc
-            in_byte = gg * BYTES_PER_GROUP + off
+        in_byte = gg * bpg + off
         cmask = off < BYTES_PER_GROUP
         acc_hi, acc_lo = _accumulate(
             in_ptr,
@@ -484,31 +492,44 @@ def _musa_dequant_reduce_multipass_kernel(
             ALIGNED,
             CHUNK,
         )
-        if SYMMETRIC:
-            m = tl.abs(acc_hi)
-            if NUM_BITS == 4:
-                m = tl.maximum(m, tl.abs(acc_lo))
-            if MASKED:
-                m = tl.where(cmask, m, 0.0)
-            stat_vec = tl.maximum(stat_vec, m)
-        else:
-            hi = acc_hi
-            lo = acc_hi
-            if NUM_BITS == 4:
-                hi = tl.maximum(acc_hi, acc_lo)
-                lo = tl.minimum(acc_hi, acc_lo)
-            if MASKED:
-                hi = tl.where(cmask, hi, float("-inf"))
-                lo = tl.where(cmask, lo, float("inf"))
-            max_vec = tl.maximum(max_vec, hi)
-            min_vec = tl.minimum(min_vec, lo)
+        chunk_stat, chunk_mn = _chunk_stats(
+            acc_hi, acc_lo, cmask, NUM_BITS, SYMMETRIC, MASKED
+        )
+        stat = tl.maximum(stat, chunk_stat)
+        if not SYMMETRIC:
+            mn = tl.minimum(mn, chunk_mn)
 
-    if SYMMETRIC:
-        stat = tl.max(stat_vec)
-        mn = 0.0
+    # Last chunk: accumulate once, finish the statistics, and requantize from
+    # the live accumulators instead of reading this chunk a second time.
+    c_last = num_chunks - 1
+    if I64:
+        off = c_last.to(tl.int64) * CHUNK + kc
     else:
-        stat = tl.max(max_vec)
-        mn = tl.min(min_vec)
+        off = c_last * CHUNK + kc
+    in_byte = gg * bpg + off
+    cmask = off < BYTES_PER_GROUP
+    acc_hi, acc_lo = _accumulate(
+        in_ptr,
+        in_step_ptr,
+        in_byte,
+        gg,
+        cmask,
+        epit,
+        gpit,
+        num_tensors,
+        NUM_TENSORS,
+        NUM_BITS,
+        SYMMETRIC,
+        MASKED,
+        ALIGNED,
+        CHUNK,
+    )
+    chunk_stat, chunk_mn = _chunk_stats(
+        acc_hi, acc_lo, cmask, NUM_BITS, SYMMETRIC, MASKED
+    )
+    stat = tl.maximum(stat, chunk_stat)
+    if not SYMMETRIC:
+        mn = tl.minimum(mn, chunk_mn)
 
     off_sum = _offset_sum(
         in_step_ptr, gg, gpit, num_tensors, NUM_TENSORS, not SYMMETRIC
@@ -519,16 +540,30 @@ def _musa_dequant_reduce_multipass_kernel(
     else:
         _store_params(out_step_ptr, gg, step, off_q + off_sum, SYMMETRIC)
 
-    # Pass 2: reverse chunk order so the most recently read chunks are the
-    # first reused from cache when a CTA immediately re-enters the group.
-    for ci in range(num_chunks):
-        c = num_chunks - 1 - ci
+    _quantize_store(
+        out_ptr,
+        in_byte,
+        cmask,
+        acc_hi,
+        acc_lo,
+        qscale,
+        off_q,
+        NUM_BITS,
+        SYMMETRIC,
+        MASKED,
+        ALIGNED,
+        CHUNK,
+    )
+
+    # Pass 2: recompute the remaining chunks in reverse order so the most
+    # recently read chunks are the first reused from cache.
+    for ci in range(num_chunks - 1):
+        c = num_chunks - 2 - ci
         if I64:
             off = c.to(tl.int64) * CHUNK + kc
-            in_byte = gg * BYTES_PER_GROUP.to(tl.int64) + off
         else:
             off = c * CHUNK + kc
-            in_byte = gg * BYTES_PER_GROUP + off
+        in_byte = gg * bpg + off
         cmask = off < BYTES_PER_GROUP
         acc_hi, acc_lo = _accumulate(
             in_ptr,
@@ -566,21 +601,55 @@ def _block_cap(num_bits: int) -> int:
     return _BLOCK_CAP_I8 if num_bits == 8 else _BLOCK_CAP_I4
 
 
+def _chunk_size(num_bits: int) -> int:
+    return _CHUNK_I8 if num_bits == 8 else _CHUNK_I4
+
+
 def _pick_tile(bytes_per_group: int, num_bits: int):
     """Return ``(block, masked, single_pass)``."""
     cap = _block_cap(num_bits)
     cand = min(cap, max(_BLOCK_MIN, triton.next_power_of_2(bytes_per_group)))
     if cand >= bytes_per_group:
         return cand, cand != bytes_per_group, True
-    return _CHUNK, (bytes_per_group % _CHUNK) != 0, False
+    chunk = _chunk_size(num_bits)
+    return chunk, (bytes_per_group % chunk) != 0, False
 
 
-def _pick_warps(block: int, num_bits: int) -> int:
-    # Hold ~32 FP32 accumulator values per thread: 16 bytes/thread for 4-bit
-    # (two values per byte) and 32 bytes/thread for 8-bit.
-    denom = 512 if num_bits == 4 else 1024
-    warps = max(1, min(_MAX_WARPS, block // denom))
-    return 1 << (warps.bit_length() - 1)
+def _sm_count(device) -> int:
+    key = str(device)
+    cached = _SM_COUNT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    count = 60
+    try:
+        props = torch_device_fn.get_device_properties(device)
+        count = int(getattr(props, "multi_processor_count", 0)) or count
+    except Exception:
+        try:
+            props = torch_device_fn.get_device_properties(
+                torch_device_fn.current_device()
+            )
+            count = int(getattr(props, "multi_processor_count", 0)) or count
+        except Exception:
+            pass
+    _SM_COUNT_CACHE[key] = count
+    return count
+
+
+def _pick_warps(block: int, out_groups: int, device) -> int:
+    # Aim for a 128-bit vector per thread (16 bytes/thread); for a 512-byte
+    # block that is already one warp, so never go below 2 warps.
+    tile_warps = max(2, min(_MAX_WARPS, block // 512))
+    # Under-filled grids (small out_groups) get more warps so each SM has
+    # enough resident warps to hide memory latency.
+    target = _sm_count(device) * _WARPS_PER_SM_TARGET
+    needed = (target + out_groups - 1) // out_groups
+    occ_warps = min(_MAX_WARPS, 1 << max(0, needed - 1).bit_length())
+    # Keep at least 4 bytes per thread so the warp access still fills full
+    # cache lines.
+    max_warps = max(1, min(_MAX_WARPS, block // 128))
+    warps = min(max_warps, max(tile_warps, occ_warps))
+    return max(1, 1 << (warps.bit_length() - 1))
 
 
 def _normalize_quant_type(quant_type) -> QuantizationType:
@@ -716,7 +785,7 @@ def loco_quantized_reduction(
         1 << 31
     )
 
-    num_warps = _pick_warps(block, num_bits)
+    num_warps = _pick_warps(block, out_groups, input_vals.device)
 
     with torch_device_fn.device(input_vals.device):
         if single_pass:
